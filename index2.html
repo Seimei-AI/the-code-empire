@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>The Code Empire - Frontier Online</title>
+    <style>
+        body { background-color: #1a1a1a; color: #0f0; font-family: 'Courier New', monospace; display: flex; flex-direction: column; align-items: center; height: 100vh; margin: 0; padding-top: 20px; }
+        #game-container { position: relative; border: 2px solid #555; cursor: crosshair; }
+        canvas { display: block; background-color: #000; }
+        #console { margin-top: 10px; width: 512px; padding: 15px; background: #111; border: 1px solid #444; }
+        textarea { width: 100%; background: #000; color: #0f0; border: 1px solid #0af; font-family: inherit; margin-top: 10px; padding: 5px; box-sizing: border-box; }
+        .info { font-size: 12px; color: #888; }
+        button { background: #0af; color: #fff; border: none; padding: 10px; cursor: pointer; font-weight: bold; width: 100%; margin-top: 5px; }
+        button:hover { background: #0088cc; }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="512" height="512"></canvas>
+    </div>
+
+    <div id="console">
+        <div id="tile-status" style="font-weight: bold; color: #0af;">[ 座標: X:8, Y:8 ]</div>
+        <div class="info">コードを書いてボタンを押すと、世界（Firebase）に保存されます。</div>
+        <textarea id="code-editor" rows="4" placeholder="// 例: alert('こんにちは！');"></textarea>
+        <button onclick="writeCode()">コードを世界に刻む</button>
+        <div id="log" class="info" style="margin-top: 10px; color: #f0f;">>> タイルを踏むと、そこに刻まれたコードが実行されます。</div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+        // 【画像の設定値を完全に反映】
+        const firebaseConfig = {
+            apiKey: "AIzaSyC1F0fIyyvjXLpubTGuV6GgO9KAAzQ7LM",
+            authDomain: "the-code-empire.firebaseapp.com",
+            // 画像のデータベース画面に表示されている正しいURLをセット
+            databaseURL: "https://the-code-empire-default-rtdb.asia-southeast1.firebasedatabase.app",
+            projectId: "the-code-empire",
+            storageBucket: "the-code-empire.firebasestorage.app",
+            messagingSenderId: "886047645920",
+            appId: "1:886047645920:web:9fbf0b89e965526512f085",
+            measurementId: "G-HYK4CX1ZGX"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+        const worldRef = ref(db, 'worldMemory');
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const editor = document.getElementById('code-editor');
+        const tileStatus = document.getElementById('tile-status');
+        const log = document.getElementById('log');
+
+        const TILE_SIZE = 32;
+        const GRID_COUNT = 16;
+        let player = { x: 8, y: 8, color: '#ff0' };
+        let worldMemory = {};
+
+        // リアルタイム同期
+        onValue(worldRef, (snapshot) => {
+            const data = snapshot.val();
+            if (data) {
+                worldMemory = data;
+                draw();
+            }
+        });
+
+        window.writeCode = function() {
+            const key = `${player.x}_${player.y}`;
+            const code = editor.value;
+            set(ref(db, 'worldMemory/' + key), code)
+                .then(() => { log.innerText = `>> 座標(${player.x}, ${player.y})に同期完了！`; })
+                .catch((e) => { log.innerText = `>> エラー: ${e.message}`; });
+        };
+
+        function draw() {
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            for (let i = 0; i < GRID_COUNT; i++) {
+                for (let j = 0; j < GRID_COUNT; j++) {
+                    ctx.strokeStyle = '#222';
+                    ctx.strokeRect(i * TILE_SIZE, j * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+                    if (worldMemory[`${i}_${j}`]) {
+                        ctx.fillStyle = 'rgba(0, 170, 255, 0.3)';
+                        ctx.fillRect(i * TILE_SIZE + 2, j * TILE_SIZE + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+                    }
+                }
+            }
+            ctx.fillStyle = player.color;
+            ctx.fillRect(player.x * TILE_SIZE + 6, player.y * TILE_SIZE + 6, TILE_SIZE - 12, TILE_SIZE - 12);
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            player.x = Math.floor((e.clientX - rect.left) / TILE_SIZE);
+            player.y = Math.floor((e.clientY - rect.top) / TILE_SIZE);
+            updateUI();
+            draw();
+        });
+
+        function updateUI() {
+            const key = `${player.x}_${player.y}`;
+            tileStatus.innerText = `[ 座標: X:${player.x}, Y:${player.y} ]`;
+            editor.value = worldMemory[key] || "";
+        }
+
+        function movePlayer(dx, dy) {
+            const nX = player.x + dx, nY = player.y + dy;
+            if (nX >= 0 && nX < GRID_COUNT && nY >= 0 && nY < GRID_COUNT) {
+                player.x = nX; player.y = nY;
+                updateUI();
+                const code = worldMemory[`${player.x}_${player.y}`];
+                if (code) {
+                    try {
+                        setTimeout(() => { new Function(code)(); }, 10);
+                    } catch(e) { console.error("Code Error:", e); }
+                }
+            }
+            draw();
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if (e.target.tagName === 'TEXTAREA') return;
+            if (e.key.startsWith('Arrow')) {
+                e.preventDefault(); // 画面スクロール防止
+                if (e.key === 'ArrowUp')    movePlayer(0, -1);
+                if (e.key === 'ArrowDown')  movePlayer(0, 1);
+                if (e.key === 'ArrowLeft')  movePlayer(-1, 0);
+                if (e.key === 'ArrowRight') movePlayer(1, 0);
+            }
+        });
+
+        draw();
+    </script>
+</body>
+</html>
